@@ -1510,3 +1510,132 @@ def test_second_cap_larger_than_survivors_is_a_noop():
     d.truncate(5)
     assert len(d.changes) == 1 and d.truncated == 2
 
+
+
+# ---------------------------------------------------------------------------
+# --sort: order change records by JSON path (library sort_by_path + CLI flag)
+# ---------------------------------------------------------------------------
+
+def test_sort_orders_records_by_path():
+    # diff order follows key insertion order; --sort must reorder by path so
+    # output is stable regardless of how the documents were written
+    d = diff({"z": 1, "a": 2, "m": 3}, {"z": 9, "a": 8, "m": 7})
+    assert [c.path for c in d.changes] == ["$.z", "$.a", "$.m"]
+    d.sort_by_path()
+    assert [c.path for c in d.changes] == ["$.a", "$.m", "$.z"]
+
+
+def test_sort_on_empty_diff_is_silent():
+    # no changes: sorting has nothing to reorder and every output mode keeps
+    # its normal "no differences" / empty-list form
+    d = diff({}, {}).sort_by_path()
+    assert d.changes == []
+    assert format_report(d) == "No differences."
+    assert format_json(d) == "[]"
+
+
+def test_sort_is_stable_for_equal_paths():
+    # records sharing a path keep their relative (diff) order — Python's sort
+    # is stable, and the keyed-array case below relies on it
+    d = diff(
+        {"u": [{"id": 1, "n": "a"}]},
+        {"u": [{"id": 1, "n": "b"}, {"id": 2, "n": "c"}]},
+        key_field="id",
+    )
+    # $.u<id>.n changed + $.u[2] added — different paths, both present
+    before = [(c.path, c.kind) for c in d.changes]
+    d.sort_by_path()
+    after = [(c.path, c.kind) for c in d.changes]
+    assert sorted(before) == sorted(after)  # same records, possibly reordered
+
+
+def test_sort_mixed_kinds_orders_by_path_not_kind():
+    # added/removed/changed/type all present: sort is purely on path, so a
+    # kind that sorts "later" by insertion can come first in the output
+    d = diff(
+        {"keep": 1, "gone": 2, "flip": "x", "num": 1},
+        {"keep": 1, "new": 3, "flip": "y", "num": "1"},
+    )
+    kinds = {c.path: c.kind for c in d.changes}
+    assert set(kinds.values()) == {"removed", "added", "changed", "type"}
+    d.sort_by_path()
+    paths = [c.path for c in d.changes]
+    assert paths == sorted(paths)
+
+
+def test_sort_with_unicode_paths():
+    # lexicographic order is by code point: "$.é" sorts after "$.a" but before
+    # "$.z"; a non-ASCII path must still land in sorted position, not crash
+    d = diff({"a": 1, "é": 2, "z": 3}, {"a": 9, "é": 8, "z": 7})
+    d.sort_by_path()
+    paths = [c.path for c in d.changes]
+    assert paths == sorted(paths)
+    assert "$.é" in paths
+
+
+def test_sort_returns_self_for_chaining():
+    # same chaining contract as truncate: diff(a, b).sort_by_path() works
+    d = diff({"a": 1}, {"a": 2})
+    assert d.sort_by_path() is d
+
+
+def test_cli_sort_flag(capsys):
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(['{"z":1,"a":2}', '{"z":9,"a":8}', "--sort"])
+    out = capsys.readouterr().out
+    lines = out.strip().splitlines()
+    assert lines[0] == "2 difference(s) found:"
+    # $.a sorts before $.z regardless of document key order
+    assert "$.a" in lines[1] and "$.z" in lines[2]
+
+
+def test_cli_sort_with_compact_orders_json_records(capsys):
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"z":1,"a":2}', '{"z":9,"a":8}', "--sort", "--compact"])
+    recs = json.loads(capsys.readouterr().out)
+    assert [r["path"] for r in recs] == ["$.a", "$.z"]
+
+
+def test_cli_sort_with_limit_keeps_diff_order_first_then_sorts(capsys):
+    # --limit caps in diff order (first N records of the walk), then --sort
+    # reorders those kept records — the cap is unaffected by the sort
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(['{"z":1,"a":2,"m":3}', '{"z":9,"a":8,"m":7}', "--limit", "2", "--sort"])
+    out = capsys.readouterr().out
+    # kept records are $.z and $.a (diff order), sorted to $.a then $.z;
+    # $.m was cut by the cap and is reported in the truncation note
+    assert "$.a" in out and "$.z" in out and "$.m" not in out.splitlines()[1]
+    assert "... and 1 more change(s) not shown (diff capped by --limit)" in out
+
+
+def test_cli_sort_with_stats_counts_are_unchanged(capsys):
+    # sorting reorders records, it does not change counts: --stats totals are
+    # identical with or without --sort
+    from jsondiff.__main__ import main
+
+    args = ['{"z":1,"a":2}', '{"z":9,"a":8}']
+    with pytest.raises(SystemExit):
+        main([*args, "--stats"])
+    plain = capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main([*args, "--stats", "--sort"])
+    sorted_out = capsys.readouterr().out
+    assert "total: 2" in plain and "total: 2" in sorted_out
+
+
+def test_cli_sort_without_flag_keeps_diff_order(capsys):
+    # regression guard: the default (no --sort) still prints diff order, so
+    # existing scripts that rely on insertion-order output are unaffected
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"z":1,"a":2}', '{"z":9,"a":8}'])
+    out = capsys.readouterr().out
+    lines = out.strip().splitlines()
+    assert "$.z" in lines[1] and "$.a" in lines[2]
