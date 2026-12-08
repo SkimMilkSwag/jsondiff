@@ -121,6 +121,22 @@ class Diff:
         del self.changes[limit:]
         return self
 
+    def sort_by_path(self) -> "Diff":
+        """Reorder ``changes`` by JSON path (lexicographic), in place.
+
+        The CLI's ``--sort`` flag calls this before any output mode, so every
+        formatter (report, ``--compact``, ``--stats``, ``--summary``) sees the
+        same ordering. Sorting is a *stable* sort on the path string: records
+        with equal paths keep their diff order, which matters when one location
+        produces several records (e.g. a keyed-array pair change plus an
+        added element at the same key). The ``truncated`` counter is left
+        alone — sorting reorders what was kept, it does not cap anything.
+
+        Returns ``self`` for chaining: ``diff(a, b).sort_by_path()``.
+        """
+        self.changes.sort(key=lambda c: c.path)
+        return self
+
     def _add(self, path: str, kind: str, old: Any = None, new: Any = None) -> None:
         self.changes.append(Change(path, kind, old, new))
 

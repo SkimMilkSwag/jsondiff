@@ -184,6 +184,13 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="compare values exactly as written: dict key order and the "
              "int/float distinction (1 vs 1.0) are treated as differences",
     )
+    p.add_argument(
+        "--sort",
+        action="store_true",
+        help="order change records by JSON path (lexicographic) instead of "
+             "diff order, so output is stable across runs regardless of key "
+             "insertion order; applies to every output mode",
+    )
     try:
         args = p.parse_args(argv)
     except UsageError:
@@ -232,6 +239,12 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
     if args.limit:
         d.truncate(args.limit)
+    if args.sort:
+        # --sort reorders the kept records by path BEFORE any formatter runs,
+        # so every output mode (report/--compact/--stats/--summary) prints in
+        # path order. Sorting after --limit means the cap keeps diff-order-first
+        # records and then sorts those — the documented combination behaviour.
+        d.sort_by_path()
     if args.summary:
         print(format_summary(d))
     elif args.stats:
