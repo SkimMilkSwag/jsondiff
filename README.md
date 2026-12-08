@@ -40,6 +40,9 @@ jsondiff --include name,version old.json new.json
 
 # Strict comparison: dict key order and int/float form (1 vs 1.0) are diffs
 jsondiff --no-normalize old.json new.json
+
+# Order change records by JSON path instead of diff order (stable output)
+jsondiff --sort old.json new.json
 ```
 
 ## Output
@@ -257,6 +260,37 @@ jsondiff --limit 2 --compact old.json new.json
 
 So `--stats --limit N` answers "how much changed, at most N shown" — the
 `total` reflects the cap, and the note tells you the true remainder.
+
+### Stable ordering (`--sort`)
+
+By default change records appear in *diff order* — the order the recursive
+walk encounters them, which follows each document's key insertion order. That
+is usually what you want (it mirrors how you read the file), but it makes
+output depend on how the JSON was written: re-serializing a document with
+sorted keys reshuffles the report even when nothing changed semantically.
+
+`--sort` reorders the change records by JSON path (lexicographic) before any
+output mode renders, so the listing is stable across runs and independent of
+key order:
+
+```bash
+jsondiff --sort old.json new.json
+#   2 difference(s) found:
+#     $.a: 2 -> 8      # sorted by path, not document order
+#     $.z: 1 -> 9
+```
+
+It applies to every output mode — the human-readable report, `--compact`
+(records come back in path order), `--stats`, and `--summary` (row order
+follows the first change's path). Sorting is stable: records sharing a path
+keep their diff order. In the library: `diff(a, b).sort_by_path()` reorders a
+`Diff` in place and returns it for chaining.
+
+`--sort` combines with `--limit`: the cap keeps the first N records *in diff
+order* (the walk's natural output), then those kept records are sorted — so
+`--limit 2 --sort` shows the two earliest changes, path-sorted. Counts under
+`--stats`/`--summary` are unaffected either way; sorting reorders what you
+see, it never changes how much changed.
 
 ## CI (GitHub Actions)
 
