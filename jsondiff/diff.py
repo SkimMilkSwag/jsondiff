@@ -137,6 +137,36 @@ class Diff:
         self.changes.sort(key=lambda c: c.path)
         return self
 
+    def _depth(self, path: str) -> int:
+        """Nesting depth of a change record's JSON path.
+
+        The root document is depth 0; each ``.member`` step adds one level, so
+        ``$.a`` is 1 and ``$.a.b`` is 2. Array brackets do not add depth — an
+        element sits at the same level as its owning array (``$.tags[3]`` has
+        the same depth as ``$.tags``) — which keeps a keyed-array change at
+        the key's own level rather than one deeper. A path that does not start
+        with ``$`` is counted from its first segment, so a bare-name path
+        stays consistent with the toolkit's other path handling.
+        """
+        if path.startswith("$"):
+            return path.count(".")
+        return max(path.count("."), 0)
+
+    def keep_depth_at_least(self, min_depth: int) -> "Diff":
+        """Drop every change record shallower than ``min_depth``, in place.
+
+        The library form of the CLI's ``--depth N`` flag: a record whose path
+        sits at depth < ``min_depth`` is removed (the root document itself is
+        depth 0, so ``min_depth=1`` reports only changes to members of the
+        top-level object). Records are dropped wholesale — this is a filter,
+        not a cap — and the ``truncated`` counter is left alone, since a depth
+        filter answers "which levels changed", not "how many more exist".
+
+        Returns ``self`` for chaining: ``diff(a, b).keep_depth_at_least(2)``.
+        """
+        self.changes = [c for c in self.changes if self._depth(c.path) >= min_depth]
+        return self
+
     def _add(self, path: str, kind: str, old: Any = None, new: Any = None) -> None:
         self.changes.append(Change(path, kind, old, new))
 

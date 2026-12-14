@@ -191,6 +191,16 @@ def main(argv: Optional[List[str]] = None) -> None:
              "diff order, so output is stable across runs regardless of key "
              "insertion order; applies to every output mode",
     )
+    p.add_argument(
+        "--depth",
+        type=int,
+        metavar="N",
+        default=None,
+        help="report only changes at or above nesting depth N (the root "
+             "document is depth 0, so --depth 1 keeps top-level member "
+             "changes and drops deeper ones); applies to every output mode. "
+             "In the library: diff(a, b).keep_depth_at_least(N)",
+    )
     try:
         args = p.parse_args(argv)
     except UsageError:
@@ -239,6 +249,12 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
     if args.limit:
         d.truncate(args.limit)
+    if args.depth is not None:
+        # --depth filters records by nesting level BEFORE any formatter runs,
+        # so every output mode (report/--compact/--stats/--summary) sees only
+        # the kept levels. A negative or zero depth keeps everything (the root
+        # document itself is depth 0), matching --limit's no-op convention.
+        d.keep_depth_at_least(args.depth)
     if args.sort:
         # --sort reorders the kept records by path BEFORE any formatter runs,
         # so every output mode (report/--compact/--stats/--summary) prints in
