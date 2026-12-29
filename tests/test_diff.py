@@ -1639,3 +1639,152 @@ def test_cli_sort_without_flag_keeps_diff_order(capsys):
     out = capsys.readouterr().out
     lines = out.strip().splitlines()
     assert "$.z" in lines[1] and "$.a" in lines[2]
+
+
+# ---------------------------------------------------------------------------
+# --depth: filter change records by nesting level (library keep_depth_at_least
+# + CLI flag). Pins the documented depth semantics — root document is depth 0,
+# each .member step adds one level, array brackets do not add depth — and the
+# corners: empty diffs, no-op depths, keyed-array paths, and interaction with
+# --limit (the cap runs in diff order BEFORE the depth filter).
+# ---------------------------------------------------------------------------
+
+def test_depth_keeps_nested_objects_only():
+    # $.cfg.host sits at depth 2; --depth 2 keeps it, --depth 1 also keeps
+    # top-level member changes. The root document itself is depth 0, so a
+    # change recorded at "$" would need min_depth=0 to survive.
+    d = diff({"cfg": {"host": "x"}}, {"cfg": {"host": "y"}})
+    assert [c.path for c in d.changes] == ["$.cfg.host"]
+    d.keep_depth_at_least(2)
+    assert [c.path for c in d.changes] == ["$.cfg.host"]
+    d.keep_depth_at_least(3)
+    assert d.changes == []
+
+
+def test_depth_array_elements_share_owner_level():
+    # array brackets do not add depth: $.tags[1] has the same depth as $.tags
+    # (1), so --depth 1 keeps element changes and --depth 2 drops them — a
+    # keyed-array change stays at its key's own level, not one deeper
+    d = diff({"tags": ["x", "y"]}, {"tags": ["x", "z"]})
+    assert [c.path for c in d.changes] == ["$.tags[1]"]
+    d.keep_depth_at_least(1)
+    assert [c.path for c in d.changes] == ["$.tags[1]"]
+    d.keep_depth_at_least(2)
+    assert d.changes == []
+
+
+def test_depth_keyed_array_paths_count_their_own_level():
+    # a keyed-array change path ($.u<id>.n) counts the .member steps: it sits
+    # at depth 2, so --depth 2 keeps it and --depth 1 drops it. The <id> marker
+    # is not a .member step and does not add depth.
+    d = diff({"u": [{"id": 1, "n": "x"}]}, {"u": [{"id": 1, "n": "y"}]}, key_field="id")
+    assert [c.path for c in d.changes] == ["$.u<id>.n"]
+    d.keep_depth_at_least(2)
+    assert [c.path for c in d.changes] == ["$.u<id>.n"]
+    d.keep_depth_at_least(3)
+    assert d.changes == []
+
+
+def test_depth_on_empty_diff_is_silent():
+    # no changes on either side: the filter has nothing to drop, every output
+    # mode renders its normal "no differences" form
+    d = diff({"a": 1}, {"a": 1})
+    d.keep_depth_at_least(5)
+    assert d.changes == [] and d.truncated == 0
+    assert format_report(d) == "No differences."
+    assert format_json(d) == "[]"
+
+
+def test_depth_zero_or_negative_keeps_everything():
+    # the documented no-op convention (matching --limit): a depth of 0 or below
+    # keeps all records, since even the root document itself is depth 0
+    d = diff({"a": {"b": 1}}, {"a": {"b": 2}})
+    d.keep_depth_at_least(0)
+    assert [c.path for c in d.changes] == ["$.a.b"]
+    d.keep_depth_at_least(-3)
+    assert [c.path for c in d.changes] == ["$.a.b"]
+
+
+def test_depth_filter_leaves_truncated_counter_alone():
+    # a depth filter answers "which levels changed", not "how many more exist":
+    # the overflow counter set by truncate() survives the filter untouched
+    d = diff({"a": {"b": 1}, "c": {"d": 2}}, {"a": {"b": 9}, "c": {"d": 8}})
+    d.truncate(1)
+    assert d.truncated == 1
+    d.keep_depth_at_least(2)
+    assert [c.path for c in d.changes] == ["$.a.b"]
+    assert d.truncated == 1
+
+
+def test_depth_returns_self_for_chaining():
+    # same chaining contract as truncate/sort: diff(a, b).keep_depth_at_least(N)
+    d = diff({"a": 1}, {"a": 2})
+    assert d.keep_depth_at_least(1) is d
+
+
+def test_depth_filter_runs_after_limit_in_diff_order():
+    # --limit caps in diff order (the walk's natural output) BEFORE the depth
+    # filter runs, so a kept record can still be dropped by depth afterwards —
+    # the cap counts pre-filter records, the depth filter then narrows them
+    d = diff({"x": 1, "y": {"z": 2}, "w": {"v": 3}},
+             {"x": 9, "y": {"z": 8}, "w": {"v": 4}})
+    d.truncate(2)
+    assert [c.path for c in d.changes] == ["$.x", "$.y.z"]
+    d.keep_depth_at_least(2)
+    assert [c.path for c in d.changes] == ["$.y.z"]
+
+
+def test_cli_depth_flag(capsys):
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"x":1,"y":{"z":2}}', '{"x":9,"y":{"z":8}}', "--depth", "2"])
+    out = capsys.readouterr().out
+    lines = out.strip().splitlines()
+    assert lines[0] == "1 difference(s) found:"
+    assert "$.y.z" in lines[1] and "$.x" not in out
+
+
+def test_cli_depth_zero_is_a_noop(capsys):
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"x":1}', '{"x":9}', "--depth", "0"])
+    out = capsys.readouterr().out
+    assert "$.x" in out
+
+
+def test_cli_depth_with_compact_filters_records(capsys):
+    # --depth applies to every output mode: the JSON payload contains only the
+    # kept levels, so a filtered --compact still pipes cleanly into other tools
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"x":1,"y":{"z":2}}', '{"x":9,"y":{"z":8}}', "--depth", "2", "--compact"])
+    recs = json.loads(capsys.readouterr().out)
+    assert [r["path"] for r in recs] == ["$.y.z"]
+
+
+def test_cli_depth_with_stats_counts_kept_records_only(capsys):
+    # --stats totals reflect the kept records: the depth filter runs before any
+    # formatter, so dropped levels are absent from the counts entirely
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"x":1,"y":{"z":2}}', '{"x":9,"y":{"z":8}}', "--depth", "2", "--stats"])
+    out = capsys.readouterr().out
+    assert "total: 1" in out and "changed: 1" in out
+
+
+def test_cli_depth_with_summary_drops_filtered_rows(capsys):
+    # --summary rows are built from kept records only: a top-level key whose
+    # changes were all filtered out disappears from the table
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"x":1,"y":{"z":2}}', '{"x":9,"y":{"z":8}}', "--depth", "2", "--summary"])
+    out = capsys.readouterr().out
+    assert "y" in out and "TOTAL" in out
+    # x's only change ($.x, depth 1) was filtered, so no row for it
+    lines = [l for l in out.splitlines() if l.strip().startswith("x")]
+    assert lines == []
