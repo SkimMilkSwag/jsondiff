@@ -43,6 +43,9 @@ jsondiff --no-normalize old.json new.json
 
 # Order change records by JSON path instead of diff order (stable output)
 jsondiff --sort old.json new.json
+
+# Report only changes at or above nesting depth N (root document is depth 0)
+jsondiff --depth 2 old.json new.json
 ```
 
 ## Output
@@ -291,6 +294,35 @@ order* (the walk's natural output), then those kept records are sorted — so
 `--limit 2 --sort` shows the two earliest changes, path-sorted. Counts under
 `--stats`/`--summary` are unaffected either way; sorting reorders what you
 see, it never changes how much changed.
+
+### Filtering by nesting level (`--depth`)
+
+`--depth N` reports only change records at or above nesting depth N — the root
+document is depth 0, so `--depth 1` keeps top-level member changes and drops
+everything nested inside them. It's for answering "did anything *deep* move"
+without reading the whole report:
+
+```bash
+jsondiff --depth 2 old.json new.json   # only changes at $.a.b or deeper
+```
+
+Depth counts `.member` steps only — array brackets do not add depth, so an
+element change (`$.tags[1]`) sits at its owning array's level, and a keyed-array
+change (`$.u<id>.n`) counts the key's own member steps. A depth of 0 or below
+keeps everything (matching `--limit`'s no-op convention), and the filter applies
+to every output mode: `--stats`, `--summary`, and `--compact` all see only the
+kept levels, so their counts and rows reflect what survived the filter. In the
+library: `diff(a, b).keep_depth_at_least(N)` filters a `Diff` in place and
+returns it for chaining; unlike `truncate()`, it leaves the `truncated` counter
+alone (a depth filter answers *which levels changed*, not how many more exist).
+
+`--depth` composes with `--include`/`--ignore`: those gate which records the
+walk *produces* (by key name or path), and `--depth` then filters the produced
+records by level — so `--include host --depth 2` reports only `host` changes
+that sit at depth 2 or deeper, and a record claimed by `--include` but too
+shallow is dropped. With `-q`, a diff whose every change was filtered out exits
+0 ("no differences" from the gate's point of view), since the gate sees the
+kept records only.
 
 ## CI (GitHub Actions)
 
