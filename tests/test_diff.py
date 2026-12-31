@@ -1788,3 +1788,117 @@ def test_cli_depth_with_summary_drops_filtered_rows(capsys):
     # x's only change ($.x, depth 1) was filtered, so no row for it
     lines = [l for l in out.splitlines() if l.strip().startswith("x")]
     assert lines == []
+
+
+# --- --format: unified output-mode selection --------------------------------
+
+def test_cli_format_json_emits_change_records(capsys):
+    # --format json is the same as --compact: a JSON list of change records
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--format", "json"])
+    recs = json.loads(capsys.readouterr().out)
+    assert len(recs) == 1
+    assert recs[0]["path"] == "$.a" and recs[0]["kind"] == "changed"
+
+
+def test_cli_format_stats_prints_per_kind_counts(capsys):
+    # --format stats is the same as --stats: per-kind counts + total
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--format", "stats"])
+    out = capsys.readouterr().out
+    assert "changed: 1" in out and "total: 1" in out
+
+
+def test_cli_format_summary_prints_per_key_table(capsys):
+    # --format summary is the same as --summary: per-top-level-key table
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--format", "summary"])
+    out = capsys.readouterr().out
+    assert "TOTAL" in out and "a" in out
+
+
+def test_cli_format_report_is_the_default(capsys):
+    # --format report prints the human-readable listing (same as no flag)
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--format", "report"])
+    out = capsys.readouterr().out
+    assert "difference(s) found" in out and "$.a" in out
+
+
+def test_cli_format_wins_over_boolean_flags(capsys):
+    # an explicit --format takes precedence over -c/--compact, -s/--stats,
+    # and --summary: --format stats + --compact -> stats output, not JSON
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--compact", "--format", "stats"])
+    out = capsys.readouterr().out
+    # stats output has "total:", not a JSON array
+    assert "total:" in out and not out.strip().startswith("[")
+
+
+def test_cli_format_invalid_choice_exits_3(capsys):
+    # an invalid --format choice is a usage error: exit 3, not argparse's 2
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(['{"a":1}', '{"a":2}', "--format", "bogus"])
+    assert exc_info.value.code == 3
+
+
+def test_cli_format_absent_keeps_boolean_precedence(capsys):
+    # without --format the existing precedence applies:
+    # --summary > --stats > --compact > report
+    from jsondiff.__main__ import main
+
+    # --summary + --stats: summary wins
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--summary", "--stats"])
+    out = capsys.readouterr().out
+    assert "TOTAL" in out  # summary table, not stats counts
+
+    # --stats + --compact: stats wins
+    with pytest.raises(SystemExit):
+        main(['{"a":1}', '{"a":2}', "--stats", "--compact"])
+    out = capsys.readouterr().out
+    assert "total:" in out and not out.strip().startswith("[")
+
+
+def test_cli_format_combines_with_limit_and_sort(capsys):
+    # --format json + --limit: only the kept records appear in the JSON
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit):
+        main(['{"a":1,"b":2}', '{"a":9,"b":8}', "--limit", "1",
+              "--format", "json"])
+    recs = json.loads(capsys.readouterr().out)
+    assert len(recs) == 1  # cap kept only the first record
+
+    # --format json + --sort: records come back in path order
+    with pytest.raises(SystemExit):
+        main(['{"z":1,"a":2}', '{"z":9,"a":8}', "--sort", "--format", "json"])
+    recs = json.loads(capsys.readouterr().out)
+    paths = [r["path"] for r in recs]
+    assert paths == sorted(paths)  # lexicographic path order
+
+
+def test_cli_format_with_quiet_still_exits_1_on_changes(capsys):
+    # -q + --format json: the exit code reflects whether changes exist,
+    # regardless of output mode
+    from jsondiff.__main__ import main
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(['{"a":1}', '{"a":2}', "-q", "--format", "json"])
+    assert exc_info.value.code == 1  # changes found -> exit 1
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(['{"a":1}', '{"a":1}', "-q", "--format", "json"])
+    assert exc_info.value.code == 0  # identical -> exit 0
