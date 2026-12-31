@@ -201,6 +201,18 @@ def main(argv: Optional[List[str]] = None) -> None:
              "changes and drops deeper ones); applies to every output mode. "
              "In the library: diff(a, b).keep_depth_at_least(N)",
     )
+    p.add_argument(
+        "--format",
+        choices=["report", "json", "stats", "summary"],
+        default=None,
+        metavar="{report,json,stats,summary}",
+        help="select the output mode in one flag: 'report' (default, "
+             "human-readable), 'json' (machine-parseable change records, "
+             "same as --compact), 'stats' (per-kind counts, same as "
+             "--stats), or 'summary' (per-top-level-key table, same as "
+             "--summary). An explicit --format wins over the boolean flags; "
+             "an invalid choice exits 3 (usage error)",
+    )
     try:
         args = p.parse_args(argv)
     except UsageError:
@@ -261,7 +273,19 @@ def main(argv: Optional[List[str]] = None) -> None:
         # path order. Sorting after --limit means the cap keeps diff-order-first
         # records and then sorts those — the documented combination behaviour.
         d.sort_by_path()
-    if args.summary:
+
+    # Output mode selection: an explicit --format wins over the boolean flags
+    # (-c/--compact, -s/--stats, --summary). When --format is absent the
+    # existing precedence applies: --summary > --stats > --compact > report.
+    if args.format == "summary":
+        print(format_summary(d))
+    elif args.format == "stats":
+        print(format_stats(d))
+    elif args.format == "json":
+        print(format_json(d))
+    elif args.format == "report":
+        print(format_report(d))
+    elif args.summary:
         print(format_summary(d))
     elif args.stats:
         print(format_stats(d))
