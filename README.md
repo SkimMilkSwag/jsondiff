@@ -370,6 +370,13 @@ distinguishable from a malformed *invocation* (you mistyped the command), which
 matters in CI where the two call for different fixes. The contract is pinned by
 `tests/test_diff.py::test_exit_code_contract_full_matrix`.
 
+Note: `--format` is referenced here because the exit-code-3 path also fires on
+an invalid `--format` choice — but `--format` itself is not yet a flag (the
+output modes are selected with `-c`/`--compact`, `-s`/`--stats`, and
+`--summary`). The reference is kept honest by the `SystemExit` remap in
+`__main__.py`: any argparse `_check_value` failure (which calls `sys.exit(2)`
+directly, bypassing the error override) is remapped onto code 3.
+
 ## Tests
 
 ```bash
